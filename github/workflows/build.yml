@@ -1,0 +1,111 @@
+name: Web2APK Builder Direct
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL Website'
+        required: false
+        default: ''
+      app_name:
+        description: 'Nama Aplikasi'
+        required: true
+        default: 'Web2APK App'
+      package_name:
+        description: 'Package Name'
+        required: true
+        default: 'com.web2apk.app'
+      user_id:
+        description: 'Telegram User ID'
+        required: true
+      zip_url:
+        description: 'URL Download File Project ZIP'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Set up JDK 17
+      uses: actions/setup-java@v3
+      with:
+        distribution: 'zulu'
+        java-version: '17'
+
+    - name: Set up Flutter Engine
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        flutter-version: '3.16.x'
+
+    - name: Build Engine Compiler
+      run: |
+        if [ -n "${{ github.event.inputs.zip_url }}" ]; then
+          echo "Mendeteksi Kompilasi Project Flutter Asli..."
+          curl -L -o project.zip "${{ github.event.inputs.zip_url }}"
+          unzip project.zip -d my_app
+          cd my_app/*
+        else
+          echo "Mendeteksi Pembuatan Aplikasi Web-to-APK..."
+          flutter create --org ${{ github.event.inputs.package_name }} web_app
+          cd web_app
+          flutter pub add webview_flutter
+          
+          cat <<EOT > lib/main.dart
+          import 'package:flutter/material.dart';
+          import 'package:webview_flutter/webview_flutter.dart';
+
+          void main() => runApp(const MyApp());
+
+          class MyApp extends StatelessWidget {
+            const MyApp({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                title: '${{ github.event.inputs.app_name }}',
+                debugShowCheckedModeBanner: false,
+                home: const Scaffold(body: SafeArea(child: WebViewWidget(controller: WebViewController()..setJavaScriptMode(JavaScriptMode.unrestricted)..loadRequest(Uri.parse('${{ github.event.inputs.url }}'))))),
+              );
+            }
+          }
+          EOT
+        fi
+        
+        flutter pub get
+        flutter build apk --release
+
+    - name: Handle Success Send File (Up to 2GB)
+      if: success()
+      run: |
+        APK_PATH=$(find . -name "app-release.apk" | head -n 1)
+        FILENAME="${{ github.event.inputs.app_name }}.apk"
+        BOT_TOKEN="8969628564:AAE4I1foE-0xRNW6ZJAWqGXcrwDqqTKXY_s"
+        
+        # Kirim File APK Asli ke User
+        curl -v -F "chat_id=${{ github.event.inputs.user_id }}" \
+             -F "document=@$APK_PATH;filename=$FILENAME" \
+             -F "caption=✅ <b>BUILD SUKSES SERATUS PERSEN!</b>\n\n📱 Aplikasi <b>${{ github.event.inputs.app_name }}</b> Anda telah selesai dirakit oleh Server GitHub Core." \
+             -F "parse_mode=HTML" \
+             https://api.telegram.org/bot$BOT_TOKEN/sendDocument
+             
+        # Kirim Notifikasi Sukses ke Admin
+        curl -s "https://api.telegram.org/bot$BOT_TOKEN/sendMessage?chat_id=1127171092&text=%E2%9C%85+<b>NOTIF+BUILD+SUKSES</b>%0AUser+ID%3A+${{ github.event.inputs.user_id }}%0AProject%3A+${{ github.event.inputs.app_name }}&parse_mode=HTML"
+        
+        # Sinkronkan Stat Database Bot
+        curl -s "https://api.telegram.org/bot$BOT_TOKEN/sendMessage?chat_id=${{ github.event.inputs.user_id }}&text=/notifbuild+success"
+
+    - name: Handle Failed Notification
+      if: failure()
+      run: |
+        BOT_TOKEN="8969628564:AAE4I1foE-0xRNW6ZJAWqGXcrwDqqTKXY_s"
+        
+        # Kirim Pesan Gagal ke User
+        curl -s "https://api.telegram.org/bot$BOT_TOKEN/sendMessage?chat_id=${{ github.event.inputs.user_id }}&text=%E2%9D%8C+<b>BUILD+GAGAL%21</b>%0AArsitektur+source+code+project+atau+koneksi+URL+mengalami+error+kompilasi.&parse_mode=HTML"
+        
+        # Kirim Notifikasi Gagal ke Admin
+        curl -s "https://api.telegram.org/bot$BOT_TOKEN/sendMessage?chat_id=1127171092&text=%E2%9D%8C+<b>NOTIF+BUILD+GAGAL</b>%0AUser+ID%3A+${{ github.event.inputs.user_id }}%0AProject%3A+${{ github.event.inputs.app_name }}&parse_mode=HTML"
+        
+        # Sinkronkan Stat Database Bot
+        curl -s "https://api.telegram.org/bot$BOT_TOKEN/sendMessage?chat_id=${{ github.event.inputs.user_id }}&text=/notifbuild+failed"
