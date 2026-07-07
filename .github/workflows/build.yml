@@ -1,0 +1,109 @@
+name: Web2APK Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL Website untuk Web2APK'
+        required: false
+        default: ''
+      app_name:
+        description: 'Nama Aplikasi'
+        required: true
+        default: 'Web2APK App'
+      package_name:
+        description: 'Package Name (com.xxx.yyy)'
+        required: true
+        default: 'com.web2apk.app'
+      user_id:
+        description: 'Telegram User ID untuk identifikasi log'
+        required: true
+      zip_url:
+        description: 'URL Download file ZIP jika tipenya project Flutter'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Set up JDK 17
+      uses: actions/setup-java@v3
+      with:
+        distribution: 'zulu'
+        java-version: '17'
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        flutter-version: '3.16.x'
+
+    - name: Build APK
+      run: |
+        echo "Memulai proses build untuk User ID: ${{ github.event.inputs.user_id }}"
+        
+        if [ -n "${{ github.event.inputs.zip_url }}" ]; then
+          echo "Mendeteksi Project Flutter via ZIP..."
+          curl -L -o project.zip "${{ github.event.inputs.zip_url }}"
+          unzip project.zip -d my_flutter_app
+          cd my_flutter_app/*
+        else
+          echo "Mendeteksi Web-to-APK biasa..."
+          flutter create --org ${{ github.event.inputs.package_name }} web_app
+          cd web_app
+          flutter pub add webview_flutter
+          
+          cat <<EOT > lib/main.dart
+          import 'package:flutter/material.dart';
+          import 'package:webview_flutter/webview_flutter.dart';
+
+          void main() => runApp(const MyApp());
+
+          class MyApp extends StatelessWidget {
+            const MyApp({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                title: '${{ github.event.inputs.app_name }}',
+                debugShowCheckedModeBanner: false,
+                home: const WebScreen(),
+              );
+            }
+          }
+
+          class WebScreen extends StatefulWidget {
+            const WebScreen({super.key});
+            @override
+            State<WebScreen> createState() => _WebScreenState();
+          }
+
+          class _WebScreenState extends State<WebScreen> {
+            late final WebViewController _controller;
+            @override
+            void initState() {
+              super.initState();
+              _controller = WebViewController()
+                ..setJavaScriptMode(JavaScriptMode.unrestricted)
+                ..loadRequest(Uri.parse('${{ github.event.inputs.url }}'));
+            }
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                body: SafeArea(child: WebViewWidget(controller: _controller)),
+              );
+            }
+          }
+          EOT
+        fi
+
+        flutter pub get
+        flutter build apk --release
+
+    - name: Upload APK Artifact
+      uses: actions/upload-artifact@v3
+      with:
+        name: ${{ github.event.inputs.app_name }}-apk
+        path: |
+          **/build/app/outputs/flutter-apk/app-release.apk
